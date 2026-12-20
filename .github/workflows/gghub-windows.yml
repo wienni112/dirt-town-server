@@ -1,0 +1,32 @@
+name: GGhuB Windows compatibility build
+on:
+  push:
+    branches:
+      - gghub-main
+      - 'feature/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Windows x64 DLLs and run unit tests
+        shell: pwsh
+        run: ./build.ps1 -Config Release
+      - name: Package server and client shims separately
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/dist, artifacts/client | Out-Null
+          Copy-Item build/steam_api64.dll artifacts/dist/
+          Copy-Item build/version.dll artifacts/client/
+          Copy-Item LICENSE artifacts/
+          @("Commit: ${{ github.sha }}", "Compatibility build; requires existing patched GameNetworkingSockets dependencies.", "Server shim belongs in /dist/. Client shim belongs beside dirttown.exe on player PCs.", "SHA256:") + @(Get-ChildItem artifacts/dist,artifacts/client -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path | Split-Path -Leaf)" }) | Set-Content artifacts/BUILDINFO.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gghub-dirt-town-shims-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
