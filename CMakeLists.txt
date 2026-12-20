@@ -59,6 +59,9 @@ set_target_properties(dtclient PROPERTIES OUTPUT_NAME version)
 add_executable(dt_spike tests/spike.cpp)
 target_link_libraries(dt_spike PRIVATE dt_common)
 
+# Standalone opt-in native Steam diagnostic; no Steam SDK binaries are built or shipped.
+add_executable(dt_steam_probe tools/steam_anonymous_probe.cpp)
+
 add_executable(dt_tests tests/unit_tests.cpp client/serverlist.cpp)
 target_link_libraries(dt_tests PRIVATE dt_common ws2_32)
 enable_testing()
