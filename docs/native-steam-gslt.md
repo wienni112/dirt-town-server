@@ -66,3 +66,42 @@ game-server GSLT alone has no user friends list. References:
 https://partner.steamgames.com/doc/api/ISteamFriends
 https://partner.steamgames.com/doc/api/ISteamMatchmaking
 https://partner.steamgames.com/doc/api/ISteamUGC
+
+## Authenticated Workshop downloader and cached mod installation
+
+WING02's native GSLT download probe returned `Missing decryption key` and
+`Access Denied` for Workshop item `3855705419`. The manually installed vehicle
+mod was subsequently reported as loaded. The game itself has native session
+mod distribution; a stock client without the mod must still be tested.
+
+The new `deploy/linux/workshop_sync.py` uses a separate, unprivileged SteamCMD
+profile with legitimately authorized access to Dirt Town. Never put Steam
+passwords, Guard codes or SteamCMD account caches in a tenant container, Egg,
+repo or mod export. Initialize the SteamCMD account interactively first, then:
+
+```sh
+python3 workshop_sync.py download --steamcmd "$HOME/steamcmd/steamcmd.sh" \
+  --account YOUR_STEAM_LOGIN --output "$HOME/workshop-export" 3855705419
+```
+
+The script requires an explicit SteamCMD success message per item and a valid
+root `mod.toml`; a failure stops export rather than silently using stale data.
+Only export/install content that the account is authorized to access and whose
+license allows the intended use. The tool does not bypass depot restrictions.
+
+Copy only the exported item folders to `workshop-cache/` in the game instance,
+or mount an administrator-maintained credential-free cache there read-only.
+The third-party SteamCMD profile must not be accessible from the instance.
+Set `DT_WORKSHOP_IDS=3855705419` and
+`DT_WORKSHOP_SERVER_ID=85568392937193101` for this GSLT server. The supervisor
+installs validated item directories before launching Wine, under the account
+ID's `mods/` folder. This requires the updated `start.py` and `workshop_sync.py`
+in `.gghub/`. With an empty ID list, existing manual mods remain unchanged.
+When set, missing/invalid cache items abort startup rather than lose mods.
+Replacing a selected item backs up the old directory in `mod-backups/`.
+Unlisted mods are not removed automatically: deleting active content can break
+saved vehicles/maps. Revalidate the Steam ID if replacing the GSLT.
+
+The automated cache sync tests do not establish that a real authenticated
+SteamCMD download works: that is the next live test. Full central scheduling
+and tenant-specific authenticated cache delivery are not implemented yet.
