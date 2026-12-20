@@ -17,6 +17,7 @@
 
 #include <cstdlib>
 #include <atomic>
+#include <charconv>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -78,6 +79,12 @@ void (*g_nativeShutdown)() = nullptr;
 void (*g_nativeFrame)(HSteamPipe) = nullptr;
 bool (*g_nativeNext)(HSteamPipe, CallbackMsg_t*) = nullptr;
 void (*g_nativeFree)(HSteamPipe) = nullptr;
+// Diagnostic only: one explicitly requested public Workshop item, no automatic loading.
+uint64 g_workshopItem = 0;
+int g_workshopResult = -1;
+bool g_workshopPending = false;
+void* g_workshop = nullptr;
+bool (*g_workshopDownload)(void*, uint64, bool) = nullptr;
 
 struct Conn {
     HSteamNetConnection h = 0;
@@ -268,6 +275,20 @@ void NativePump() {
             if (c.m_pubParam && c.m_cubParam >= 4) std::memcpy(&result, c.m_pubParam, 4);
             DT_WARN("native steam: backend callback %d result %d", c.m_iCallback, result);
         }
+        // SteamUGC DownloadItemResult_t: Windows x64 SDK packing (8-byte ID at +8).
+        if (c.m_iCallback == 3406 && c.m_pubParam && c.m_cubParam == 24 && g_workshopPending) {
+            uint32 app = 0;
+            uint64 item = 0;
+            int result = 0;
+            std::memcpy(&app, c.m_pubParam, 4);
+            std::memcpy(&item, c.m_pubParam + 8, 8);
+            std::memcpy(&result, c.m_pubParam + 16, 4);
+            if (app == srv::Cfg().appId && item == g_workshopItem) {
+                g_workshopResult = result;
+                g_workshopPending = false;
+                DT_INFO("workshop: item %llu download result=%d (1=OK); no automatic load", item, result);
+            }
+        }
         g_nativeFree(g_nativePipe);
     }
 }
@@ -275,11 +296,14 @@ void NativePump() {
 bool NativeInit(std::string* error) {
     const auto& cfg = srv::Cfg();
     const auto tokenPath = srv::ResolvePath("steam-native/gslt.txt");
+    const auto envLength = GetEnvironmentVariableA("STEAM_GSLT", nullptr, 0);
+    const bool envToken = envLength > 1;
     const auto attrs = GetFileAttributesA(tokenPath.c_str());
     const auto attrError = GetLastError();
-    const bool tokenLogin = attrs != INVALID_FILE_ATTRIBUTES;
-    if ((!tokenLogin && attrError != ERROR_FILE_NOT_FOUND) ||
-        (tokenLogin && (attrs & FILE_ATTRIBUTE_DIRECTORY))) {
+    const bool fileToken = attrs != INVALID_FILE_ATTRIBUTES;
+    const bool tokenLogin = envToken || fileToken;
+    if (!envToken && ((!fileToken && attrError != ERROR_FILE_NOT_FOUND) ||
+        (fileToken && (attrs & FILE_ATTRIBUTE_DIRECTORY)))) {
         *error = "cannot access steam-native/gslt.txt";
         return false;
     }
@@ -363,14 +387,23 @@ bool NativeInit(std::string* error) {
     if (tokenLogin) {
         // Read only at login time; do not put credentials in the config, command line or logs.
         char buffer[1025]{};
-        std::ifstream file(tokenPath, std::ios::binary);
-        if (!file) return fail("cannot read steam-native/gslt.txt");
-        file.read(buffer, sizeof(buffer) - 1);
-        auto count = file.gcount();
-        auto token = dt::ParseGameServerToken(std::string_view(buffer, static_cast<size_t>(count)));
-        if (file.bad() || count >= sizeof(buffer) - 1 || !token) {
+        size_t count = 0;
+        bool readOk = false;
+        if (envToken) {
+            count = GetEnvironmentVariableA("STEAM_GSLT", buffer, sizeof(buffer));
+            readOk = count > 0 && count < sizeof(buffer);
+            SetEnvironmentVariableA("STEAM_GSLT", nullptr);
+        } else {
+            std::ifstream file(tokenPath, std::ios::binary);
+            if (!file) return fail("cannot read steam-native/gslt.txt");
+            file.read(buffer, sizeof(buffer) - 1);
+            count = static_cast<size_t>(file.gcount());
+            readOk = !file.bad() && count < sizeof(buffer) - 1;
+        }
+        auto token = readOk ? dt::ParseGameServerToken(std::string_view(buffer, count)) : std::nullopt;
+        if (!token) {
             SecureZeroMemory(buffer, sizeof(buffer));
-            return fail("invalid steam-native/gslt.txt: expected one token");
+            return fail("invalid STEAM_GSLT or steam-native/gslt.txt: expected one token");
         }
         buffer[(token->data() - buffer) + token->size()] = '\0';
         logonToken(server, token->data());
@@ -523,6 +556,48 @@ int NetPlayerCount() {
     for (auto& [h, c] : g_conns)
         if (!c.fake && !c.closedByUs && c.lastInfo.m_eState == k_ESteamNetworkingConnectionState_Connected) ++n;
     return n;
+}
+
+bool NetHasActivePeers() {
+    std::lock_guard lk(g_mu);
+    for (const auto& [h, c] : g_conns) {
+        if (c.fake || c.closedByUs) continue;
+        const auto state = c.lastInfo.m_eState;
+        if (state == k_ESteamNetworkingConnectionState_Connecting ||
+            state == k_ESteamNetworkingConnectionState_FindingRoute ||
+            state == k_ESteamNetworkingConnectionState_Connected) return true;
+    }
+    return false;
+}
+
+std::string WorkshopProbe(const std::string& arg) {
+    std::lock_guard lk(g_mu);
+    if (!g_native || !g_ok) return "Workshop probe requires native Steam online.";
+    if (arg.empty() || arg == "status") {
+        if (!g_workshopItem) return "No Workshop probe requested. Use workshop <public item ID>.";
+        return "Workshop item " + std::to_string(g_workshopItem) + (g_workshopPending ? " pending (waiting for Steam callback)" : " result=" + std::to_string(g_workshopResult) + " (1=OK; not loaded)");
+    }
+    uint64 item = 0;
+    const auto parsed = std::from_chars(arg.data(), arg.data() + arg.size(), item);
+    if (!item || parsed.ec != std::errc{} || parsed.ptr != arg.data() + arg.size()) return "Usage: workshop <public item ID> | workshop status";
+    if (g_workshopPending) return "A Workshop probe is already pending.";
+    if (!g_workshop) {
+        void* (*accessor)() = nullptr;
+        std::string missing;
+        Bind(accessor, "SteamAPI_SteamGameServerUGC_v018", &missing);
+        Bind(g_workshopDownload, "SteamAPI_ISteamUGC_DownloadItem", &missing);
+        if (!missing.empty()) return "Native Workshop API unavailable: " + missing;
+        g_workshop = accessor();
+        if (!g_workshop) return "Steam did not expose a game-server UGC interface.";
+    }
+    g_workshopItem = item;
+    g_workshopResult = -1;
+    g_workshopPending = true;
+    if (!g_workshopDownload(g_workshop, item, false)) {
+        g_workshopPending = false;
+        return "Steam rejected the Workshop request (not downloaded).";
+    }
+    return "Workshop download requested, waiting for Steam callback. Use workshop status. No world files will be loaded.";
 }
 
 bool NetKick(HSteamNetConnection h, const std::string& reason) {

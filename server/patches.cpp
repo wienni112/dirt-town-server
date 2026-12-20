@@ -76,6 +76,8 @@ constexpr int kPeerSaleLen = 7;  // the mov the jmp replaces
 std::mutex g_mu;
 std::uint8_t* g_capSite = nullptr;
 bool g_offscreen = false;
+std::uint64_t* g_frameInterval = nullptr;
+int g_currentFps = 0;
 int g_cap = kGameCap;
 std::uint8_t* g_hideSite = nullptr;
 bool g_hide = false;
@@ -174,6 +176,24 @@ bool OffscreenApplied() {
     return g_offscreen;
 }
 
+int CurrentFps() {
+    std::lock_guard lk(g_mu);
+    return g_currentFps;
+}
+
+bool PatchSetFps(int fps) {
+    std::lock_guard lk(g_mu);
+    if (!g_frameInterval || fps <= 0 || fps > 1000) return false;
+    if (fps == g_currentFps) return true;
+    DWORD old;
+    if (!VirtualProtect(g_frameInterval, 8, PAGE_READWRITE, &old)) return false;
+    *g_frameInterval = 1'000'000'000ull / std::uint64_t(fps);
+    VirtualProtect(g_frameInterval, 8, old, &old);
+    g_currentFps = fps;
+    DT_INFO("frame pacing: %d fps", fps);
+    return true;
+}
+
 namespace {
 void ApplyOffscreen() {
     std::lock_guard lk(g_mu);
@@ -208,6 +228,8 @@ void ApplyOffscreen() {
             if (VirtualProtect(interval, 8, PAGE_READWRITE, &old)) {
                 *interval = 1'000'000'000ull / std::uint64_t(fps);
                 VirtualProtect(interval, 8, old, &old);
+                g_frameInterval = interval;
+                g_currentFps = fps;
                 detail += "; " + std::to_string(fps) + " frames a second";
                 if (fps < 30) detail += " (below 30 the simulation runs slower than real time)";
             }

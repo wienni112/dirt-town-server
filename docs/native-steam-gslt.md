@@ -26,3 +26,37 @@ friend invitations by itself. Share the server ID through chat for the in-game
 Join field. The transport remains unadvertised; this change does not add a public
 server browser or modify player clients. Real login and restart verification
 require a live token and the running server, not just local unit tests.
+
+## GGhuB operations test
+
+The December 20 live test on WING02 authenticated with a manually issued GSLT;
+the ID `85568392937193101` remained identical across a restart. No token is
+included in the source or test package.
+
+New supervisor: prints the first successful hosting status once on startup.
+`STEAM_GSLT` is passed to the game environment without including it in the launch
+command; if nonempty it takes precedence over the manual file. Empty means
+fall back to the existing manual file, then anonymous if no file exists. To use
+anonymous mode intentionally, clear the variable and remove the manual file.
+Panel admins and processes with access to the game container may access its
+environment. Never treat a hidden Egg variable as a secure tenant boundary.
+
+`DT_IDLE_FPS=0` disables dynamic pacing. For a test set it to `10`: after
+30 seconds with no peers the active 30 FPS drops to 10. Pending connections
+restore active FPS; `status` reports current, active and idle settings. This
+also slows simulation time while the site is empty; it is not a real-time
+simulation optimization. Compare CPU utilization over 2 minutes for each
+setting and verify a stock client joins and plays at full speed. Do not enable
+by default before this test succeeds.
+
+`invite` prints shareable connection information, not a Steam invitation.
+`workshop <published-file-id>` is a manual native UGC download diagnostic;
+`workshop status` shows the result after Steam reports completion. It does not
+load files, install a site, subscribe clients, or implement automatic mod sync.
+Use a known public Dirt Town item for the first test. The actual Valve DLL
+exports have been verified, but successful Workshop download is unverified.
+Real invitations would require a Steam user-side lobby or Rich Presence; the
+game-server GSLT alone has no user friends list. References:
+https://partner.steamgames.com/doc/api/ISteamFriends
+https://partner.steamgames.com/doc/api/ISteamMatchmaking
+https://partner.steamgames.com/doc/api/ISteamUGC

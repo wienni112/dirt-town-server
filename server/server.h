@@ -71,6 +71,7 @@ struct Config {
                         // only compute (grains, ground) reaches the GPU; llvmpipe can carry it
     int maxFps = 30;  // offscreen frames a second (the game's own pacing; it runs at most 2 ticks a
                       // frame, so below tick_hz/2 the simulation slows). 0 = the game's 60
+    int idleFps = 0;  // opt-in, slows empty-site simulation after 30 seconds
     bool lowSettings = true;  // offscreen: write a small window and the lowest graphics into the
                               // game's settings.machine.toml at start (less memory, less GPU work)
 
@@ -112,6 +113,8 @@ void NetShutdown();
 bool NetAvailable();
 std::vector<PlayerRow> NetPlayers();
 int NetPlayerCount();
+bool NetHasActivePeers();
+std::string WorkshopProbe(const std::string& arg);
 bool NetKick(steam::HSteamNetConnection conn, const std::string& reason);
 void NetSay(const std::string& text);
 void NetBroadcastShutdown(int seconds, const std::string& text);
@@ -150,6 +153,8 @@ std::vector<PatchStatus> PatchesStatus();
 bool PatchSetCap(int cap, std::string* detail);
 bool PatchSetHide(bool on, std::string* detail);
 bool OffscreenApplied();
+int CurrentFps();  // 0 if frame pacing could not be verified
+bool PatchSetFps(int fps);
 bool HideApplied();
 int CurrentCap();
 

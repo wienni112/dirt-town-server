@@ -10,6 +10,7 @@
 #include "../common/sidechannel.h"
 #include "../common/steamid_codec.h"
 #include "../common/steam_login.h"
+#include "../common/idle_pacing.h"
 #include "../common/toml_lite.h"
 #include "../common/version.h"
 
@@ -157,6 +158,15 @@ static void TestServerList() {
 }
 
 int main(int argc, char** argv) {
+    dt::IdlePacing pacing;
+    CHECK(pacing.Target(0, true, false, 30, 10) == 30);
+    CHECK(pacing.Target(29.9, true, false, 30, 10) == 30);
+    CHECK(pacing.Target(30, true, false, 30, 10) == 10);
+    CHECK(pacing.Target(31, true, true, 30, 10) == 30);
+    CHECK(pacing.Target(32, true, false, 30, 10) == 30);
+    CHECK(pacing.Target(62, true, false, 30, 10) == 10);
+    CHECK(pacing.Target(63, false, false, 30, 10) == 30);
+    CHECK(pacing.Target(100, true, false, 30, 0) == 30);
     CHECK(dt::ParseGameServerToken("  TEST_TOKEN\r\n") == "TEST_TOKEN");
     CHECK(!dt::ParseGameServerToken(""));
     CHECK(!dt::ParseGameServerToken("  \r\n"));

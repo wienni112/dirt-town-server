@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "../common/log.h"
+#include "../common/idle_pacing.h"
 #include "server.h"
 
 namespace dt::srv {
@@ -15,6 +16,8 @@ double g_killAt = -1;
 std::string g_stopReason;
 int g_lastAnnounce = -1;
 bool g_autosaveWarned = false;
+dt::IdlePacing g_idlePacing;
+double g_retryPacingAt = 0;
 
 // The game's window is SDL's ("SDL_app"). Offscreen it is hidden, so it is found by its class.
 void CloseGameWindow() {
@@ -58,6 +61,14 @@ void Tick() {
     ConsolePump();
     NetTick();
     AutohostTick();
+    if (Cfg().idleFps > 0 && CurrentFps() > 0 && NowS() >= g_retryPacingAt) {
+        const int target = g_idlePacing.Target(NowS(), NetIsHosting() && !StopPending(),
+                                                 NetHasActivePeers(), Cfg().maxFps, Cfg().idleFps);
+        if (target != CurrentFps() && !PatchSetFps(target)) {
+            DT_ERROR("frame pacing: could not switch to %d fps; retrying", target);
+            g_retryPacingAt = NowS() + 1;
+        }
+    }
 
     if (Cfg().autosaveMinutes > 0 && !g_autosaveWarned) {
         g_autosaveWarned = true;

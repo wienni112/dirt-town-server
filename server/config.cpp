@@ -109,6 +109,11 @@ bool LoadConfig(std::string* error) {
     c.offscreen = r.GetBool("offscreen", c.offscreen);
     c.draw = r.GetBool("draw", c.draw);
     c.maxFps = int(r.GetInt("max_fps", c.maxFps));
+    c.idleFps = int(r.GetInt("idle_fps", c.idleFps));
+    if (c.idleFps < 0 || c.idleFps > 30 || (c.idleFps > 0 && c.maxFps < 30)) {
+        if (error) *error = "[render] idle_fps must be 0..30 and active max_fps at least 30 when idle pacing is enabled";
+        return false;
+    }
     c.lowSettings = r.GetBool("low_settings", c.lowSettings);
 
     const auto& mp = doc->Get("map");
