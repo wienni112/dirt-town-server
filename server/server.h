@@ -28,6 +28,7 @@ struct Config {
     std::string banFile = "bans.txt";
     std::string logFile = "dtserver.log";
     int logMaxMb = 20;
+    bool logStdout = true;  // false when the supervisor forwards the log file
     std::string gnsDll = "GameNetworkingSockets.dll";
     bool stdinConsole = true;
     // The game keeps saves, settings and logs under %APPDATA%\Dirt Town. The shim points that

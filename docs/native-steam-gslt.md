@@ -34,6 +34,12 @@ the ID `85568392937193101` remained identical across a restart. No token is
 included in the source or test package.
 
 New supervisor: prints the first successful hosting status once on startup.
+It also follows `game/dtserver.log` from the current end (no previous session
+replay) and forwards new lines to the panel, including native transport
+connect/disconnect events. The shim disables its own stdout echo under this
+supervisor to avoid duplicates. Transport connection events are not evidence
+that a player has fully entered the world. Stock-client names may be absent;
+the log reports their Steam IDs instead.
 `STEAM_GSLT` is passed to the game environment without including it in the launch
 command; if nonempty it takes precedence over the manual file. Empty means
 fall back to the existing manual file, then anonymous if no file exists. To use

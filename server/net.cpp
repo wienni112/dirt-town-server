@@ -95,6 +95,7 @@ struct Conn {
     bool gameKnows = false;   // the game has been told about this connection
     bool fake = false;        // synthetic connection from a server-side ConnectP2P
     bool closedByUs = false;  // closed by a kick; the game's later CloseConnection is a no-op
+    bool endLogged = false;
     bool kickPending = false;
     double kickAt = 0;
     std::string kickReason;
@@ -241,12 +242,19 @@ void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
         it = g_conns.emplace(c.h, c).first;
     }
     Conn& c = it->second;
+    const auto previousState = c.lastInfo.m_eState;
     c.lastInfo = info;
     if (c.closedByUs) return;
 
-    if (state == k_ESteamNetworkingConnectionState_ClosedByPeer ||
-        state == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
-        DT_INFO("net: connection %u ('%s') ended: %d %s", c.h, c.name.c_str(), info.m_eEndReason, info.m_szEndDebug);
+    if (state == k_ESteamNetworkingConnectionState_Connected && previousState != state)
+        DT_INFO("net: player %llu connected (transport connection %u)", c.gameId, c.h);
+    if (!c.endLogged && (state == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+        state == k_ESteamNetworkingConnectionState_ProblemDetectedLocally ||
+        state == k_ESteamNetworkingConnectionState_None)) {
+        c.endLogged = true;
+        DT_INFO("net: player %llu disconnected (connection %u, reason %d): %s", c.gameId,
+                c.h, info.m_eEndReason, info.m_szEndDebug);
+    }
 
     RewriteIdentity(info.m_identityRemote, c.gameId);
     if (state == k_ESteamNetworkingConnectionState_None) {
@@ -747,6 +755,8 @@ DT_EXPORT bool SteamAPI_ISteamNetworkingSockets_CloseConnection(void*, HSteamNet
     std::lock_guard lk(g_mu);
     auto it = g_conns.find(h);
     bool ours = it != g_conns.end() && (it->second.fake || it->second.closedByUs);
+    if (it != g_conns.end() && !ours && !it->second.endLogged)
+        DT_INFO("net: player %llu connection %u closed by game (reason %d)", it->second.gameId, h, reason);
     if (it != g_conns.end()) g_conns.erase(it);
     if (ours) return true;
     if (!g_ok) return false;
