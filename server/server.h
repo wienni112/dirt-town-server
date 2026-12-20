@@ -43,6 +43,7 @@ struct Config {
 
     // [net]
     bool mapAddressOnlyPlayers = true;
+    bool nativeSteam = false;  // experimental opt-in marker; default transport is unchanged
     int connectTimeoutMs = 10000;
     int connectedTimeoutMs = 20000;
 
@@ -89,6 +90,8 @@ bool LoadConfig(std::string* error);
 std::string ResolvePath(const std::string& p);  // relative to the exe folder
 
 std::uint64_t ServerSteamId();
+bool NativeSteamRequested();
+std::uint64_t NativeSteamId();
 
 // ---- networking (net.cpp) ------------------------------------------------------------------
 struct PlayerRow {
