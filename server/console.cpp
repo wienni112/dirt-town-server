@@ -118,6 +118,10 @@ std::string Execute(const std::string& line) {
         const auto& cfg = Cfg();
         o << Fmt("name      %s\n", cfg.name.c_str());
         o << Fmt("join      +connect %llu   (%s)\n", ServerSteamId(), FormatEndpoint(cfg.publicEndpoint).c_str());
+        if (NativeSteamRequested()) {
+            const auto id = NativeSteamId();
+            o << Fmt("steam     %s\n", !id ? "offline" : ((id >> 52) & 15) == 3 ? "persistent (GSLT)" : "anonymous");
+        }
         o << Fmt("hosting   %s\n", NetIsHosting() ? "yes" : (NetAvailable() ? "no (the game has not opened a session)" : "no (GNS not loaded)"));
         o << Fmt("players   %d connected, cap %d including the server's own seat\n", NetPlayerCount(), CurrentCap());
         o << Fmt("site      %s\n", QuerySite().c_str());

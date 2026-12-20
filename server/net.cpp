@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <regex>
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "../common/log.h"
+#include "../common/steam_login.h"
 #include "../common/sidechannel.h"
 #include "../common/version.h"
 #include "server.h"
@@ -272,6 +274,15 @@ void NativePump() {
 
 bool NativeInit(std::string* error) {
     const auto& cfg = srv::Cfg();
+    const auto tokenPath = srv::ResolvePath("steam-native/gslt.txt");
+    const auto attrs = GetFileAttributesA(tokenPath.c_str());
+    const auto attrError = GetLastError();
+    const bool tokenLogin = attrs != INVALID_FILE_ATTRIBUTES;
+    if ((!tokenLogin && attrError != ERROR_FILE_NOT_FOUND) ||
+        (tokenLogin && (attrs & FILE_ATTRIBUTE_DIRECTORY))) {
+        *error = "cannot access steam-native/gslt.txt";
+        return false;
+    }
     const auto path = srv::ResolvePath("steam-native/steam_api64_native.dll");
     // The Valve runtime can load steamclient64.dll dynamically, not just as an import.
     if (!SetDllDirectoryA(srv::ResolvePath("steam-native").c_str())) {
@@ -289,6 +300,7 @@ bool NativeInit(std::string* error) {
     void (*product)(void*, const char*) = nullptr, (*description)(void*, const char*) = nullptr, (*moddir)(void*, const char*) = nullptr;
     void (*dedicated)(void*, bool) = nullptr, (*advertise)(void*, bool) = nullptr;
     void (*logon)(void*) = nullptr;
+    void (*logonToken)(void*, const char*) = nullptr;
     bool (*online)(void*) = nullptr;
     uint64 (*identity)() = nullptr;
     int (*auth)(void*) = nullptr;
@@ -310,6 +322,7 @@ bool NativeInit(std::string* error) {
     Bind(dedicated, "SteamAPI_ISteamGameServer_SetDedicatedServer", &missing);
     Bind(advertise, "SteamAPI_ISteamGameServer_SetAdvertiseServerActive", &missing);
     Bind(logon, "SteamAPI_ISteamGameServer_LogOnAnonymous", &missing);
+    if (tokenLogin) Bind(logonToken, "SteamAPI_ISteamGameServer_LogOn", &missing);
     Bind(online, "SteamAPI_ISteamGameServer_BLoggedOn", &missing);
     Bind(identity, "SteamGameServer_GetSteamID", &missing);
     Bind(auth, "SteamAPI_ISteamNetworkingSockets_InitAuthentication", &missing);
@@ -347,13 +360,31 @@ bool NativeInit(std::string* error) {
     if (!g_nativePipe) return fail("native Steam game server pipe unavailable");
     product(server, app.c_str()); description(server, "Dirt Town"); moddir(server, "dirttown");
     dedicated(server, true); advertise(server, false);
-    logon(server);
-    DT_INFO("native steam: anonymous login requested");
+    if (tokenLogin) {
+        // Read only at login time; do not put credentials in the config, command line or logs.
+        char buffer[1025]{};
+        std::ifstream file(tokenPath, std::ios::binary);
+        if (!file) return fail("cannot read steam-native/gslt.txt");
+        file.read(buffer, sizeof(buffer) - 1);
+        auto count = file.gcount();
+        auto token = dt::ParseGameServerToken(std::string_view(buffer, static_cast<size_t>(count)));
+        if (file.bad() || count >= sizeof(buffer) - 1 || !token) {
+            SecureZeroMemory(buffer, sizeof(buffer));
+            return fail("invalid steam-native/gslt.txt: expected one token");
+        }
+        buffer[(token->data() - buffer) + token->size()] = '\0';
+        logonToken(server, token->data());
+        SecureZeroMemory(buffer, sizeof(buffer));
+        DT_INFO("native steam: persistent game server login requested (GSLT)");
+    } else {
+        logon(server);
+        DT_INFO("native steam: anonymous login requested");
+    }
     auto start = GetTickCount64();
     while (!online(server) && GetTickCount64() - start < 90000) { NativePump(); Sleep(100); }
-    if (!online(server)) return fail("native Steam anonymous login timed out");
+    if (!online(server)) return fail(tokenLogin ? "native Steam GSLT login timed out; check the token and AppID" : "native Steam anonymous login timed out");
     uint64 id = identity();
-    if (!id || ((id >> 52) & 15) != 4) return fail("native Steam did not return anonymous game-server identity");
+    if (!dt::ValidGameServerIdentity(id, tokenLogin)) return fail("native Steam returned an unexpected game-server account type");
     start = GetTickCount64();
     int state = auth(g.sockets);
     while (state != 100 && GetTickCount64() - start < 90000) { NativePump(); Sleep(250); state = authStatus(g.sockets, nullptr); }
@@ -362,7 +393,7 @@ bool NativeInit(std::string* error) {
     g_nativeId = id;
     g_motd = cfg.motd;
     g_ok = true;
-    DT_INFO("native steam: authenticated anonymous ID %llu; vanilla clients join by ID (not a lobby)", id);
+    DT_INFO("native steam: authenticated %s ID %llu; vanilla clients join by ID (not a lobby)", tokenLogin ? "persistent" : "anonymous", id);
     return true;
 }
 
